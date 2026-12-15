@@ -1,20 +1,42 @@
-import json
-import re
-import traceback
+import logging
+from contextlib import asynccontextmanager
 
-import httpx
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 
+from analyzer import analyze_startup_idea
+from auth import get_current_user
 from config import settings
+from database import init_db
+from models import User
+from routers.auth_router import router as auth_router
+from routers.community_router import router as community_router
+from routers.ideas_router import router as ideas_router
+from schemas import AnalyzeRequest
 
-app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION)
+logger = logging.getLogger(__name__)
 
-ALLOWED_ORIGINS = [
-    "https://rs-startuplaunch.vercel.app",
-    "http://localhost:3000",
-]
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if not settings.DEBUG and settings.JWT_SECRET == "dev-insecure-secret-change-in-production":
+        logger.warning("JWT_SECRET is using the insecure development default in non-debug mode.")
+    init_db()
+    yield
+
+
+app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, lifespan=lifespan)
+
+ALLOWED_ORIGINS = list(
+    dict.fromkeys(
+        [
+            "https://rs-startuplaunch.vercel.app",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            *settings.ALLOWED_ORIGINS_LIST,
+        ]
+    )
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -24,31 +46,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-ANALYSIS_PROMPT = """\
-You are an expert startup analyst. Analyze the following startup idea and return a JSON object with exactly these fields:
-
-- "score": an integer 0-100 representing overall viability
-- "verdict": one of "Promising", "Needs refinement", or "Underdeveloped"
-- "market_size_estimate": a string like "$12B TAM" with a realistic market size estimate
-- "competition_level": one of "Low", "Medium", or "High"
-- "strengths": an array of exactly 3 concise strengths
-- "risks": an array of exactly 3 concise risks
-- "suggestions": an array of exactly 3 actionable suggestions
-
-Return ONLY valid JSON, no markdown fences, no extra text.
-
-Startup Idea: {idea}
-Industry: {industry}
-Target Audience: {audience}
-Country: {country}
-"""
+app.include_router(auth_router)
+app.include_router(ideas_router)
+app.include_router(community_router)
 
 
-class AnalyzeRequest(BaseModel):
-    idea: str
-    industry: str = ""
-    target_audience: str = ""
-    country: str = ""
+@app.get("/")
+async def root():
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "docs": "/docs",
+        "health": "/api/health",
+    }
 
 
 @app.get("/api/health")
@@ -57,66 +68,17 @@ async def health_check():
 
 
 @app.post("/analyze")
-async def analyze_idea(payload: AnalyzeRequest):
-    prompt = ANALYSIS_PROMPT.format(
-        idea=payload.idea,
-        industry=payload.industry or "Not specified",
-        audience=payload.target_audience or "Not specified",
-        country=payload.country or "Not specified",
+async def analyze_idea(
+    payload: AnalyzeRequest,
+    _current_user: User = Depends(get_current_user),
+):
+    idea_text = payload.idea.strip()
+    if not idea_text:
+        raise HTTPException(status_code=400, detail="Startup idea cannot be empty.")
+
+    return await analyze_startup_idea(
+        idea=idea_text,
+        industry=payload.industry,
+        target_audience=payload.target_audience,
+        country=payload.country,
     )
-
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {settings.OPENROUTER_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": settings.OPENROUTER_MODEL,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 1000,
-                "temperature": 0.7,
-            },
-        )
-        data = resp.json()
-        if resp.status_code != 200:
-            print(f"OpenRouter error {resp.status_code}: {data}")
-            raise Exception(f"OpenRouter API error: {data.get('error', {}).get('message', data)}")
-
-    raw = data["choices"][0]["message"]["content"].strip()
-
-    raw = re.sub(r"^```(?:json)?\s*", "", raw)
-    raw = re.sub(r"\s*```$", "", raw)
-
-    try:
-        analysis = json.loads(raw)
-    except json.JSONDecodeError:
-        print(f"Failed to parse LLM response: {raw}")
-        return {
-            "idea": payload.idea,
-            "industry": payload.industry or "Not specified",
-            "target_audience": payload.target_audience or "Not specified",
-            "country": payload.country or "Not specified",
-            "score": 0,
-            "verdict": "Underdeveloped",
-            "market_size_estimate": "N/A",
-            "competition_level": "N/A",
-            "strengths": [],
-            "risks": ["Unable to parse AI response"],
-            "suggestions": ["Please try again later"],
-        }
-
-    return {
-        "idea": payload.idea,
-        "industry": payload.industry or "Not specified",
-        "target_audience": payload.target_audience or "Not specified",
-        "country": payload.country or "Not specified",
-        "score": int(analysis.get("score", 0)),
-        "verdict": analysis.get("verdict", "Underdeveloped"),
-        "market_size_estimate": analysis.get("market_size_estimate", "N/A"),
-        "competition_level": analysis.get("competition_level", "N/A"),
-        "strengths": analysis.get("strengths", []),
-        "risks": analysis.get("risks", []),
-        "suggestions": analysis.get("suggestions", []),
-    }

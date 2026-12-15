@@ -2,14 +2,20 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "AI Startup Idea Validator"
-    APP_VERSION: str = "1.0.0"
+    APP_NAME: str = "LaunchLab"
+    APP_VERSION: str = "1.1.0"
     DEBUG: bool = True
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     ALLOWED_ORIGINS: str = "http://localhost:3000"
     OPENROUTER_API_KEY: str = ""
     OPENROUTER_MODEL: str = "google/gemini-2.5-flash"
+
+    # Database & Auth
+    DATABASE_URL: str = "sqlite:///./validator.db"
+    JWT_SECRET: str = "dev-insecure-secret-change-in-production"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
     @property
     def ALLOWED_ORIGINS_LIST(self) -> list[str]:

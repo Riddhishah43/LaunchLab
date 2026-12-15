@@ -1,4 +1,4 @@
-param (
+﻿param (
     [switch]$Install = $false
 )
 
@@ -23,7 +23,7 @@ if ($Install) {
 Write-Host "Starting backend (FastAPI) on http://localhost:8000 ..." -ForegroundColor Cyan
 $job1 = Start-Job -ScriptBlock {
     Set-Location "$using:Root\backend"
-    uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 }
 
 # Start frontend
@@ -35,7 +35,7 @@ $job2 = Start-Job -ScriptBlock {
 
 Write-Host ""
 Write-Host "==================================" -ForegroundColor Green
-Write-Host "  AI Startup Idea Validator"           -ForegroundColor Green
+Write-Host "  LaunchLab — Startup Validation"     -ForegroundColor Green
 Write-Host "==================================" -ForegroundColor Green
 Write-Host "  Frontend : http://localhost:3000"     -ForegroundColor Yellow
 Write-Host "  Backend  : http://localhost:8000"     -ForegroundColor Yellow
@@ -47,8 +47,8 @@ Write-Host "Press Ctrl+C to stop both servers." -ForegroundColor Gray
 try {
     while ($true) {
         Start-Sleep -Seconds 1
-        $j1 = Receive-Job -Job $job1 -ErrorAction SilentlyContinue
-        $j2 = Receive-Job -Job $job2 -ErrorAction SilentlyContinue
+        Receive-Job -Job $job1 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "[backend] $_" -ForegroundColor DarkCyan }
+        Receive-Job -Job $job2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "[frontend] $_" -ForegroundColor DarkMagenta }
     }
 } finally {
     Write-Host "Shutting down..." -ForegroundColor Yellow

@@ -8,6 +8,10 @@ __pycache__/
 dist/
 .venv/
 venv/
+*.db
+*.sqlite
+*.sqlite3
+tsconfig.tsbuildinfo
 model.pkl
 model_features.pkl
 model_imputer.pkl
