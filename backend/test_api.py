@@ -11,6 +11,7 @@ os.environ["DATABASE_URL"] = "sqlite:///" + _TEST_DB.replace("\\", "/")
 os.environ["OPENROUTER_API_KEY"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
+from api.index import app as vercel_app  # noqa: E402
 from database import engine  # noqa: E402
 from main import app  # noqa: E402
 
@@ -29,6 +30,7 @@ class PlatformIntegrationTests(unittest.TestCase):
             os.remove(_TEST_DB)
 
     def test_01_health_and_auth_required_for_analyze(self):
+        self.assertIs(vercel_app, app)
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.json()["status"], "ok")
